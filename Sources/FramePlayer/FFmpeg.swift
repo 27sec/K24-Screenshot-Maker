@@ -98,7 +98,11 @@ enum FF {
     // MARK: - Process runner
 
     @discardableResult
-    static func run(_ exe: String, _ args: [String], onLine: (@Sendable (String) -> Void)? = nil) async throws -> Data {
+    /// - Parameter keepOutputOnError: return stdout even if the process exits nonzero, as long as it
+    ///   wrote something. ffmpeg exits nonzero after decode errors in damaged broadcast streams even
+    ///   though it still produced the requested frame.
+    static func run(_ exe: String, _ args: [String], keepOutputOnError: Bool = false,
+                    onLine: (@Sendable (String) -> Void)? = nil) async throws -> Data {
         let box = ProcessBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
@@ -143,7 +147,7 @@ enum FF {
 
                     if p.terminationReason == .uncaughtSignal {
                         cont.resume(throwing: CancellationError())
-                    } else if p.terminationStatus == 0 {
+                    } else if p.terminationStatus == 0 || (keepOutputOnError && !data.isEmpty) {
                         cont.resume(returning: data)
                     } else {
                         cont.resume(throwing: FFError.failed(String(decoding: errData.suffix(3000), as: UTF8.self)))
@@ -204,7 +208,7 @@ enum FF {
             let args = ["-v", "error", "-ss", String(format: "%.3f", t), "-i", url.path,
                         "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn",
                         "-vf", filter, "-f", "image2pipe", "-c:v", "png", "-"]
-            if let data = try? await run(ffmpeg, args), !data.isEmpty,
+            if let data = try? await run(ffmpeg, args, keepOutputOnError: true), !data.isEmpty,
                let src = CGImageSourceCreateWithData(data as CFData, nil),
                let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
                 return img
